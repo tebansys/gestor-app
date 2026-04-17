@@ -1,0 +1,28 @@
+# ── Secretos — NUNCA al repo ──────────────────────────────
+.env
+*.env.local
+
+# ── Docker ────────────────────────────────────────────────
+docker-compose.override.yml
+
+# ── .NET / Visual Studio ──────────────────────────────────
+auth-service/bin/
+auth-service/obj/
+auth-service/*.user
+auth-service/.vs/
+.vs/
+
+# ── PHP / Laravel ─────────────────────────────────────────
+orders-service/vendor/
+orders-service/.env
+orders-service/storage/logs/
+orders-service/storage/framework/cache/
+
+# ── Angular / Node ────────────────────────────────────────
+frontend/node_modules/
+frontend/dist/
+frontend/.angular/
+
+# ── OS ────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db

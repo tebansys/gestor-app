@@ -1,0 +1,136 @@
+# ============================================================
+#  GESTOR APP — Docker Compose
+#  Levanta todos los servicios con: docker-compose up -d
+#  Solo SQL Server primero:        docker-compose up sqlserver -d
+# ============================================================
+
+version: '3.8'
+
+services:
+
+  # ─────────────────────────────────────────────────────────
+  # 1. SQL SERVER — La base de datos compartida
+  #    Puerto 1433 → el mismo que usa SSMS para conectarse
+  # ─────────────────────────────────────────────────────────
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: gestor_sqlserver
+    environment:
+      ACCEPT_EULA: "Y"
+      SA_PASSWORD: "${DB_PASSWORD}"
+      MSSQL_PID: "Developer"
+    ports:
+      - "1433:1433"
+    volumes:
+      - sqlserver_data:/var/opt/mssql       # persiste los datos aunque reinicies
+    networks:
+      - gestor_network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P ${DB_PASSWORD} -Q 'SELECT 1' -No -C || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+  # ─────────────────────────────────────────────────────────
+  # 2. AUTH SERVICE — Microservicio .NET 8
+  #    Puerto 5000 → maneja login, registro y JWT
+  #    ⚠️  Se activa después de crear el proyecto en Visual Studio
+  # ─────────────────────────────────────────────────────────
+  auth-service:
+    build:
+      context: ./auth-service
+      dockerfile: Dockerfile
+    container_name: gestor_auth
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ASPNETCORE_URLS=http://+:5000
+      - ConnectionStrings__DefaultConnection=Server=sqlserver,1433;Database=${DB_NAME};User Id=sa;Password=${DB_PASSWORD};TrustServerCertificate=True;
+      - Jwt__Key=${JWT_SECRET}
+      - Jwt__Issuer=${JWT_ISSUER}
+      - Jwt__Audience=${JWT_AUDIENCE}
+      - Jwt__ExpiresInHours=8
+    ports:
+      - "5000:5000"
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    networks:
+      - gestor_network
+    restart: unless-stopped
+    profiles:
+      - backend   # solo arranca cuando haces: docker-compose --profile backend up
+
+  # ─────────────────────────────────────────────────────────
+  # 3. ORDERS SERVICE — Microservicio PHP 8 + Laravel
+  #    Puerto 8000 → maneja clientes y pedidos
+  #    ⚠️  Se activa después de crear el proyecto Laravel
+  # ─────────────────────────────────────────────────────────
+  orders-service:
+    build:
+      context: ./orders-service
+      dockerfile: Dockerfile
+    container_name: gestor_orders
+    env_file:
+      - ./orders-service/.env          # APP_KEY y APP_NAME vienen de aquí
+    environment:
+      - APP_ENV=local
+      - APP_DEBUG=true
+      - DB_CONNECTION=sqlsrv
+      - DB_HOST=sqlserver              # sobreescribe el localhost del .env
+      - DB_PORT=1433
+      - DB_DATABASE=${DB_NAME}
+      - DB_USERNAME=sa
+      - DB_PASSWORD=${DB_PASSWORD}
+      - JWT_SECRET=${JWT_SECRET}
+      - JWT_ISSUER=${JWT_ISSUER}
+      - DB_ENCRYPT=yes
+      - DB_TRUST_SERVER_CERTIFICATE=true
+    ports:
+      - "8000:8000"
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    networks:
+      - gestor_network
+    restart: unless-stopped
+    profiles:
+      - backend
+
+  # ─────────────────────────────────────────────────────────
+  # 4. FRONTEND — Angular 17 servido con Nginx
+  #    Puerto 4200 → lo que ve el usuario en el navegador
+  #    ⚠️  Se activa después de hacer ng build
+  # ─────────────────────────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: gestor_frontend
+    ports:
+      - "4200:80"
+    depends_on:
+      - auth-service
+      - orders-service
+    networks:
+      - gestor_network
+    restart: unless-stopped
+    profiles:
+      - fullstack
+
+# ─────────────────────────────────────────────────────────
+# VOLUMES — donde Docker guarda los datos de SQL Server
+# ─────────────────────────────────────────────────────────
+volumes:
+  sqlserver_data:
+    name: gestor_sqlserver_data
+
+# ─────────────────────────────────────────────────────────
+# NETWORKS — la red interna por donde se hablan los servicios
+# Los contenedores se llaman por nombre: "sqlserver", "auth-service", etc.
+# ─────────────────────────────────────────────────────────
+networks:
+  gestor_network:
+    name: gestor_network
+    driver: bridge
